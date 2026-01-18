@@ -900,18 +900,21 @@ class Transaction:
 
         return UpsertResult(rows_updated=update_row_cnt, rows_inserted=insert_row_cnt)
 
+    # HEXQUANT MODIFICATION (2026-01-18): Added `local_paths` parameter.
     def add_files(
         self,
         file_paths: list[str],
         snapshot_properties: dict[str, str] = EMPTY_DICT,
         check_duplicate_files: bool = True,
         branch: str | None = MAIN_BRANCH,
+        local_paths: list[str] | None = None,  # HEXQUANT: read metadata from these, register file_paths
     ) -> None:
         """
         Shorthand API for adding files as data files to the table transaction.
 
         Args:
             file_paths: The list of full file paths to be added as data files to the table
+            local_paths: Optional local paths to read Parquet metadata from (registers file_paths in catalog)
 
         Raises:
             FileNotFoundError: If the file does not exist.
@@ -936,7 +939,7 @@ class Transaction:
             )
         with self._append_snapshot_producer(snapshot_properties, branch=branch) as append_files:
             data_files = _parquet_files_to_data_files(
-                table_metadata=self.table_metadata, file_paths=file_paths, io=self._table.io
+                table_metadata=self.table_metadata, file_paths=file_paths, io=self._table.io, local_paths=local_paths  # HEXQUANT
             )
             for data_file in data_files:
                 append_files.append_data_file(data_file)
@@ -1490,18 +1493,21 @@ class Table:
                 delete_filter=delete_filter, case_sensitive=case_sensitive, snapshot_properties=snapshot_properties, branch=branch
             )
 
+    # HEXQUANT MODIFICATION (2026-01-18): Added `local_paths` parameter.
     def add_files(
         self,
         file_paths: list[str],
         snapshot_properties: dict[str, str] = EMPTY_DICT,
         check_duplicate_files: bool = True,
         branch: str | None = MAIN_BRANCH,
+        local_paths: list[str] | None = None,  # HEXQUANT: read metadata from these, register file_paths
     ) -> None:
         """
         Shorthand API for adding files as data files to the table.
 
         Args:
             file_paths: The list of full file paths to be added as data files to the table
+            local_paths: Optional local paths to read Parquet metadata from (registers file_paths in catalog)
 
         Raises:
             FileNotFoundError: If the file does not exist.
@@ -1512,6 +1518,7 @@ class Table:
                 snapshot_properties=snapshot_properties,
                 check_duplicate_files=check_duplicate_files,
                 branch=branch,
+                local_paths=local_paths,  # HEXQUANT
             )
 
     def update_spec(self, case_sensitive: bool = True) -> UpdateSpec:
@@ -2292,7 +2299,9 @@ class WriteTask:
         return f"00000-{self.task_id}-{self.write_uuid}.{extension}"
 
 
-def _parquet_files_to_data_files(table_metadata: TableMetadata, file_paths: list[str], io: FileIO) -> Iterable[DataFile]:
+# HEXQUANT MODIFICATION (2026-01-18): Added `local_paths` to read metadata from local files
+# while registering different paths (e.g., S3 URIs) in catalog.
+def _parquet_files_to_data_files(table_metadata: TableMetadata, file_paths: list[str], io: FileIO, local_paths: list[str] | None = None) -> Iterable[DataFile]:
     """Convert a list files into DataFiles.
 
     Returns:
@@ -2301,6 +2310,10 @@ def _parquet_files_to_data_files(table_metadata: TableMetadata, file_paths: list
     from pyiceberg.io.pyarrow import parquet_file_to_data_file
 
     executor = ExecutorFactory.get_or_create()
-    futures = [executor.submit(parquet_file_to_data_file, io, table_metadata, file_path) for file_path in file_paths]
+    # HEXQUANT: If local_paths provided, read from local but register file_paths in catalog
+    if local_paths is not None:
+        futures = [executor.submit(parquet_file_to_data_file, io, table_metadata, lp, register_path=fp) for lp, fp in zip(local_paths, file_paths)]
+    else:
+        futures = [executor.submit(parquet_file_to_data_file, io, table_metadata, file_path) for file_path in file_paths]
 
     return [f.result() for f in futures if f.result()]

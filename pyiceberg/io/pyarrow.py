@@ -2740,7 +2740,9 @@ def parquet_files_to_data_files(io: FileIO, table_metadata: TableMetadata, file_
         yield data_file
 
 
-def parquet_file_to_data_file(io: FileIO, table_metadata: TableMetadata, file_path: str) -> DataFile:
+# HEXQUANT MODIFICATION (2026-01-18): Added `register_path` to read metadata from local file
+# while registering a different path (e.g., S3 URI) in catalog.
+def parquet_file_to_data_file(io: FileIO, table_metadata: TableMetadata, file_path: str, register_path: str | None = None) -> DataFile:
     input_file = io.new_input(file_path)
     with input_file.open() as input_stream:
         parquet_metadata = pq.read_metadata(input_stream)
@@ -2757,7 +2759,7 @@ def parquet_file_to_data_file(io: FileIO, table_metadata: TableMetadata, file_pa
     )
     data_file = DataFile.from_args(
         content=DataFileContent.DATA,
-        file_path=file_path,
+        file_path=register_path if register_path is not None else file_path,  # HEXQUANT
         file_format=FileFormat.PARQUET,
         partition=statistics.partition(table_metadata.spec(), table_metadata.schema()),
         file_size_in_bytes=len(input_file),
